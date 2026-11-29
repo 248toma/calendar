@@ -18414,7 +18414,7 @@ const namesBtn = isAdmin() && dates.length > 0
         // ------- アプリの版 -------
         // 保存のしかたを変えた版を出したら数字を上げる。共有データに書かれた版より古いアプリは保存しない(古い内容で上書きしない)
         const APP_VERSION = 5;
-        var APP_BUILD_ID = 202611291740;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
+        var APP_BUILD_ID = 202611291910;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
         function buildLabel(b) { const t = String(b); return t.slice(4, 6) + "/" + t.slice(6, 8) + " " + t.slice(8, 10) + ":" + t.slice(10, 12); }
         var APP_BUILD = buildLabel(APP_BUILD_ID);   // 画面の版(分析ページの一番下に出す。どの版が動いているかの確認用)
         try { const sb = document.getElementById("setBuild"); if (sb) sb.textContent = APP_BUILD; } catch (e) { /* ignore */ }
@@ -23012,7 +23012,8 @@ const namesBtn = isAdmin() && dates.length > 0
         // まとめて追加: つないでいるGoogleカレンダーの予定から取り込む(.ics と同じ一覧。バレーの予定に最初からチェック)
         function vbaGImport() {
             if (!vba || vba.busy || !isAdmin()) return;
-            if (!gcalToken() || !gcalHave()) { gcalToast("先にGoogleカレンダーに接続してください"); if (!gcalToken()) gcalConnect(); else gcalFetch(); return; }
+            if (!gcalToken() || !gcalHave()) { vbaGWant = true; if (gcalState === "loading") return; if (!gcalToken()) gcalConnect(); else gcalFetch(); return; }   // つないで(読み込んで)から、自動で一覧を開く
+            vbaGWant = false;
             const src = (gcalPlans || []).filter(p => p && p.startDate).map(p => {
                 const allDay = !!p.allDay || !p.start;
                 const d = allDay ? new Date(p.startDate + "T00:00:00") : new Date(p.startDate + "T" + p.start + ":00");
@@ -23038,7 +23039,11 @@ const namesBtn = isAdmin() && dates.length > 0
             const dot = `<i style="width:7px;height:7px;border-radius:50%;flex:none;box-sizing:border-box;${col ? "background:" + col : "border:1.4px solid " + P.ink3}"></i>`;
             return `${dot}<span style="font-family:'Montserrat', 'Noto Sans JP', system-ui, sans-serif;font-weight:800">G</span><span style="font-size:11.5px;color:${col || P.ink3}">${txt}</span>${act ? `<span style="font-size:11.5px;color:${P.acc}">· ${act}</span>` : ""}`;
         }
+        var vbaGWant = false;   // 「Googleカレンダーから取り込む」を押して、接続・読み込みを待っているところ
         function vbaGSync() {
+            const gi = document.querySelector("#protoVbAdd [data-vba-gi]"); if (gi) gi.disabled = gcalState === "loading" || !!(vba && vba.busy);
+            if (vbaGWant && vba && gcalState === "ok" && gcalHave()) setTimeout(() => { if (vbaGWant) vbaGImport(); }, 0);
+            else if (vbaGWant && (gcalState === "error")) vbaGWant = false;
             const b = document.querySelector("#protoVbAdd [data-vba-g]"); if (!b || !vba) return;
             b.innerHTML = vbaGInner();
             b.disabled = gcalState === "loading";
@@ -23147,7 +23152,7 @@ const namesBtn = isAdmin() && dates.length > 0
             }
             // ---- 入力 ----
             // ics の取り込み・Googleとの同期(1行に並べる)
-            const tools = `<div style="display:flex;flex-direction:column;gap:8px">${gcalToken() && gcalHave() ? `<button type="button" onclick="vbaGImport()" ${vba.busy ? "disabled" : ""} aria-label="Googleカレンダーのバレー予定をまとめて取り込む(新しいバレーは${vba.tent ? "未定" : "確定"}で入ります)" style="height:36px;padding:0 12px;border-radius:18px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:700;color:${P.ink2};${raiseS}">${ico('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"></path><path d="M5 17v2.5h14V17"></path>')}Googleカレンダーから取り込む</button>` : ""}<div style="display:flex;gap:10px">
+            const tools = `<div style="display:flex;flex-direction:column;gap:8px">${`<button type="button" data-vba-gi onclick="vbaGImport()" ${vba.busy || gcalState === "loading" ? "disabled" : ""} aria-label="Googleカレンダーのバレー予定をまとめて取り込む(新しいバレーは${vba.tent ? "未定" : "確定"}で入ります)" style="height:36px;padding:0 12px;border-radius:18px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:700;color:${P.ink2};${raiseS}">${ico('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"></path><path d="M5 17v2.5h14V17"></path>')}Googleカレンダーから取り込む</button>`}<div style="display:flex;gap:10px">
                 <button type="button" onclick="vbaIcs()" ${vba.busy ? "disabled" : ""} aria-label="カレンダーのファイル(.ics)を取り込む(新しいバレーは${vba.tent ? "未定" : "確定"}で入ります)" style="flex:1;min-width:0;height:36px;padding:0 12px;border-radius:18px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:700;color:${P.ink2};${raiseS}">${ico('<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"></path><path d="M5 17v2.5h14V17"></path>', 14, 2)}<span style="font-family:${en};font-weight:800">ics</span>取り込み<span style="font-size:10.5px;color:${vba.tent ? LV.warning : LV.sufficient}">→${vba.tent ? "未定" : "確定"}</span></button>
                 <button type="button" data-vba-g onclick="vbaGTap()" ${gcalState === "loading" ? "disabled" : ""} aria-label="Googleカレンダー: ${gcalToken() ? "同期し直す" : "接続する"}" style="flex:1;min-width:0;height:36px;padding:0 12px;border-radius:18px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:700;white-space:nowrap;color:${P.ink2};${raiseS}">${vbaGInner()}</button></div></div>`;
             // 日付(何日でも選べる。曜日を押すと、その月のその曜日をまとめて)
