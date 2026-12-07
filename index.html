@@ -6232,16 +6232,39 @@ await main();
         }
         // 押した: 受け取り中ならやめる(pushDisable)。受け取っていなければ登録する(pushEnable。その場で通知の許可を聞く)。オン・オフはこのボタンだけ。
         //   登録できないとき(名前がない・未対応・iPhoneでホーム画面から開いていない・許可されていない)は、通知詳細設定の「この端末の登録」を開いて理由を見せる
+        // 【一時】通知ボタンが反応しない原因を見るための表示(押した時の状態と、登録のどこまで進んだかを画面の上に出す。タップで閉じる)。原因が分かったら外す
+        var pushDiagEl = null;
+        function pushDiag(t) {
+            try {
+                if (!pushDiagEl || !pushDiagEl.isConnected) {
+                    pushDiagEl = document.createElement("div");
+                    pushDiagEl.style.cssText = "position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:2147483647;background:rgba(20,20,24,.94);color:#fff;font:11px/1.5 monospace;padding:8px 10px;border-radius:10px;white-space:pre-wrap;word-break:break-all;max-height:45vh;overflow:auto";
+                    pushDiagEl.onclick = () => { try { pushDiagEl.remove(); } catch (e) { /* ignore */ } pushDiagEl = null; };
+                    document.body.appendChild(pushDiagEl);
+                    pushDiagEl.textContent = "[通知の診断・タップで閉じる] BUILD " + APP_BUILD_ID;
+                }
+                pushDiagEl.textContent += "\n" + t;
+            } catch (e) { /* ignore */ }
+        }
+        function pushDiagState() {
+            const g = f => { try { return f(); } catch (e) { return "ERR " + (e && e.message || e); } };
+            return `許可=${g(() => Notification.permission)} 非対応=${g(() => pushUnsupported() || "なし")} VAPID=${PUSH_VAPID_KEY ? "有" : "なし"} 名簿ID=${g(() => myRosterId())} 管理者=${g(() => realAdmin())} 登録中=${pushBusy} 登録済=${g(() => !!pushMine())} firebase=${g(() => !!firebaseAvailable)} SW=${g(() => "serviceWorker" in navigator)} PM=${g(() => "PushManager" in window)}`;
+        }
         function pushTileTap() {
+            pushDiag("押された: " + pushDiagState());
+            try { pushTileTap0(); } catch (e) { pushDiag("例外: " + (e && e.message || e)); }
+        }
+        function pushTileTap0() {
             if (pushBusy) { try { setSavedMsg("通知を設定中です。少しお待ちください"); } catch (e) { /* ignore */ } return; }
             let on = false; try { on = pushStatus().cls === "on" && !!pushMine(); } catch (e) { on = false; }
-            if (on) { pushDisable(); pushTileSync(); return; }
+            if (on) { pushDiag("→ 受け取りをやめる"); pushDisable(); pushTileSync(); return; }
             let can = false, needName = false;
             try {
                 can = !pushUnsupported() && !!PUSH_VAPID_KEY && Notification.permission !== "denied";
                 needName = myRosterId() == null && !realAdmin();
             } catch (e) { can = false; }
-            if (can && !needName) { pushEnable(); pushTileSync(); return; }
+            if (can && !needName) { pushDiag("→ 登録を始める"); pushEnable(); pushTileSync(); return; }
+            pushDiag("→ 登録できないので詳細を開く(can=" + can + " 名前が必要=" + needName + ")");
             pushShowDetail();
         }
         function pushShowDetail() {
@@ -7960,27 +7983,27 @@ await main();
         }
         // 「受け取る(オン)」。通知の許可は、押したその場で聞く(iPhoneは、押した直後でないと聞けない)
         function pushEnable() {
-            if (pushBusy) return;
+            if (pushBusy) { pushDiag("登録中のため何もしない"); return; }
             const why = pushUnsupported();
-            if (why) { pushSetNote(why); return; }
-            if (!PUSH_VAPID_KEY) { pushSetNote("準備中(VAPIDキー未設定)"); return; }
-            if (!realAdmin() && myRosterId() == null) { pushSetNote("先に自分の名前を選んでください"); if (authIsGuest) openGuestNamePicker(); return; }
+            if (why) { pushDiag("対応していない: " + why); pushSetNote(why); return; }
+            if (!PUSH_VAPID_KEY) { pushDiag("VAPIDキーなし"); pushSetNote("準備中(VAPIDキー未設定)"); return; }
+            if (!realAdmin() && myRosterId() == null) { pushDiag("名前が未選択"); pushSetNote("先に自分の名前を選んでください"); if (authIsGuest) openGuestNamePicker(); return; }
             let perm;
-            try { perm = Notification.requestPermission(); } catch (e) { perm = null; }
+            try { perm = Notification.requestPermission(); pushDiag("許可を聞いた(結果待ち)"); } catch (e) { perm = null; pushDiag("許可を聞けない: " + (e && e.message || e)); }
             pushBusy = true; pushSetNote("設定中…");
             let step = "通知の許可";   // どこで止まったか(失敗したとき、画面に出す)
             Promise.resolve(perm).then(async p => {
-                p = p || Notification.permission;
+                p = p || Notification.permission; pushDiag("許可の結果: " + p);
                 if (p !== "granted") throw new Error(p === "denied" ? "通知が許可されませんでした(端末の設定で、このアプリの通知を許可してください)" : "通知の許可が必要です(許可の確認が出ないときは、アドレスバー左のアイコン → 権限 → 通知を許可)");
-                step = "Service Worker の登録"; const reg = await navigator.serviceWorker.register(PUSH_SW_URL, { scope: "./" });
-                step = "Service Worker の起動"; await pushWaitActive(reg);
-                step = "通知の部品の読み込み"; const m = await pushMessaging(reg);
-                step = "宛先(トークン)の取得"; const token = await Promise.race([pushToken(m, reg), new Promise((_, rej) => setTimeout(() => rej(new Error("時間がかかりすぎています(通信を確認してください)")), 25000))]);
+                pushDiag("→ Service Worker を登録"); step = "Service Worker の登録"; const reg = await navigator.serviceWorker.register(PUSH_SW_URL, { scope: "./" });
+                pushDiag("→ 起動を待つ"); step = "Service Worker の起動"; await pushWaitActive(reg);
+                pushDiag("→ 通知の部品を読み込む"); step = "通知の部品の読み込み"; const m = await pushMessaging(reg);
+                pushDiag("→ 宛先を作る"); step = "宛先(トークン)の取得"; const token = await Promise.race([pushToken(m, reg), new Promise((_, rej) => setTimeout(() => rej(new Error("時間がかかりすぎています(通信を確認してください)")), 25000))]);
                 if (!token) throw new Error("宛先(トークン)を作れませんでした");
-                step = "共有データへの保存"; await pushSaveEntry(pushDeviceId(true), pushEntry(token, pushMine()));
+                pushDiag("→ 共有データに保存"); step = "共有データへの保存"; await pushSaveEntry(pushDeviceId(true), pushEntry(token, pushMine()));
                 return "この端末で受け取ります。";
-            }).then(msg => { pushBusy = false; pushSetNote(msg); setSavedMsg("この端末で通知を受け取ります ✓"); })
-              .catch(err => { pushBusy = false; console.warn("通知の設定に失敗しました。", step, err); const em = "設定できませんでした(" + step + "): " + ((err && err.message) || err); pushSetNote(em); try { setSavedMsg(em, true); } catch (e) { /* ignore */ } });
+            }).then(msg => { pushBusy = false; pushDiag("完了"); pushSetNote(msg); setSavedMsg("この端末で通知を受け取ります ✓"); })
+              .catch(err => { pushBusy = false; console.warn("通知の設定に失敗しました。", step, err); const em = "設定できませんでした(" + step + "): " + ((err && err.message) || err); pushDiag("失敗: " + em); pushSetNote(em); try { setSavedMsg(em, true); } catch (e) { /* ignore */ } });
         }
         // この端末のトークン(FCM)を消す。失敗しても止めない(共有データからは外す)
         async function pushDropToken() {
@@ -18454,7 +18477,7 @@ const namesBtn = isAdmin() && dates.length > 0
         // ------- アプリの版 -------
         // 保存のしかたを変えた版を出したら数字を上げる。共有データに書かれた版より古いアプリは保存しない(古い内容で上書きしない)
         const APP_VERSION = 5;
-        var APP_BUILD_ID = 202612072310;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
+        var APP_BUILD_ID = 202612072345;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
         function buildLabel(b) { const t = String(b); return t.slice(4, 6) + "/" + t.slice(6, 8) + " " + t.slice(8, 10) + ":" + t.slice(10, 12); }
         var APP_BUILD = buildLabel(APP_BUILD_ID);   // 画面の版(分析ページの一番下に出す。どの版が動いているかの確認用)
         try { const sb = document.getElementById("setBuild"); if (sb) sb.textContent = APP_BUILD; } catch (e) { /* ignore */ }
