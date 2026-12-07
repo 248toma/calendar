@@ -4805,7 +4805,7 @@ await main();
                 <details class="acc" id="pushVolAcc" ontoggle="if(this.open) { renderPushSettings(); requestAnimationFrame(() => syncSetTop(true)); }">
                     <summary>バレーの通知</summary>
                     <div class="acc-body">
-                        <div class="acc-desc">自分がバレーのお知らせを受け取るか選びます(アプリの通知だけ)。</div>
+                        <div class="acc-desc">自分がバレーのお知らせと、動画の更新のお知らせを受け取るか選びます(アプリの通知だけ)。</div>
                         <div id="pushVol"></div>
                     </div>
                 </details>
@@ -6233,7 +6233,7 @@ await main();
         // 押した: 受け取り中ならやめる(pushDisable)。受け取っていなければ登録する(pushEnable。その場で通知の許可を聞く)。オン・オフはこのボタンだけ。
         //   登録できないとき(名前がない・未対応・iPhoneでホーム画面から開いていない・許可されていない)は、通知詳細設定の「この端末の登録」を開いて理由を見せる
         function pushTileTap() {
-            if (pushBusy) return;
+            if (pushBusy) { try { setSavedMsg("通知を設定中です。少しお待ちください"); } catch (e) { /* ignore */ } return; }
             let on = false; try { on = pushStatus().cls === "on" && !!pushMine(); } catch (e) { on = false; }
             if (on) { pushDisable(); pushTileSync(); return; }
             let can = false, needName = false;
@@ -7832,7 +7832,7 @@ await main();
                     next.who = who; next.n = name;
                     if (next.d && !Object.keys(next.d).length) delete next.d;
                     if (next.l && !next.l.length) delete next.l;
-                    if (!next.d && !next.l && !next.s && !next.vp && !next.kr) next = null;   // 中身が無ければ記録ごと消す
+                    if (!next.d && !next.l && !next.s && !next.vp && !next.kr && !next.vo) next = null;   // 中身が無ければ記録ごと消す
                 }
                 const strip = (x) => { if (!x) return ""; const o = { ...x }; delete o.ts; return JSON.stringify(o); };
                 if (strip(cur) === strip(next)) return null;   // 変わっていない
@@ -7968,18 +7968,19 @@ await main();
             let perm;
             try { perm = Notification.requestPermission(); } catch (e) { perm = null; }
             pushBusy = true; pushSetNote("設定中…");
+            let step = "通知の許可";   // どこで止まったか(失敗したとき、画面に出す)
             Promise.resolve(perm).then(async p => {
                 p = p || Notification.permission;
-                if (p !== "granted") throw new Error(p === "denied" ? "通知が許可されませんでした(端末の設定で、このアプリの通知を許可してください)" : "通知の許可が必要です");
-                const reg = await navigator.serviceWorker.register(PUSH_SW_URL, { scope: "./" });
-                await pushWaitActive(reg);
-                const m = await pushMessaging(reg);
-                const token = await pushToken(m, reg);
+                if (p !== "granted") throw new Error(p === "denied" ? "通知が許可されませんでした(端末の設定で、このアプリの通知を許可してください)" : "通知の許可が必要です(許可の確認が出ないときは、アドレスバー左のアイコン → 権限 → 通知を許可)");
+                step = "Service Worker の登録"; const reg = await navigator.serviceWorker.register(PUSH_SW_URL, { scope: "./" });
+                step = "Service Worker の起動"; await pushWaitActive(reg);
+                step = "通知の部品の読み込み"; const m = await pushMessaging(reg);
+                step = "宛先(トークン)の取得"; const token = await Promise.race([pushToken(m, reg), new Promise((_, rej) => setTimeout(() => rej(new Error("時間がかかりすぎています(通信を確認してください)")), 25000))]);
                 if (!token) throw new Error("宛先(トークン)を作れませんでした");
-                await pushSaveEntry(pushDeviceId(true), pushEntry(token, pushMine()));
+                step = "共有データへの保存"; await pushSaveEntry(pushDeviceId(true), pushEntry(token, pushMine()));
                 return "この端末で受け取ります。";
-            }).then(msg => { pushBusy = false; pushSetNote(msg); setSavedMsg("保存しました ✓"); })
-              .catch(err => { pushBusy = false; console.warn("通知の設定に失敗しました。", err); pushSetNote("設定できませんでした: " + ((err && err.message) || err)); });
+            }).then(msg => { pushBusy = false; pushSetNote(msg); setSavedMsg("この端末で通知を受け取ります ✓"); })
+              .catch(err => { pushBusy = false; console.warn("通知の設定に失敗しました。", step, err); const em = "設定できませんでした(" + step + "): " + ((err && err.message) || err); pushSetNote(em); try { setSavedMsg(em, true); } catch (e) { /* ignore */ } });
         }
         // この端末のトークン(FCM)を消す。失敗しても止めない(共有データからは外す)
         async function pushDropToken() {
@@ -8347,12 +8348,25 @@ await main();
         // バレーの通知(自分の分): a = すべて(初期) / u = 未回答(△・？)のときだけ / n = 受け取らない。出欠データの pushm の vp に入れる(GASが見る)
         var PUSH_VP_OPTS = [["a", "すべて"], ["u", "未回答のときだけ"], ["n", "受け取らない"]];
         function myVolPref() { const r = pushMRec(myRosterId()); return r && (r.vp === "u" || r.vp === "n") ? r.vp : "a"; }
+        // 動画の更新の通知(自分の分): 動画のリンクが登録されたときの通知を受け取るか。出欠データの pushm の vo(1 = 受け取らない)に入れる(GASが見る)
+        function myVideoPref() { const r = pushMRec(myRosterId()); return r && r.vo === 1 ? "n" : "a"; }
+        function setMyVideoPref(k) {
+            if (!["a", "n"].includes(k) || myVideoPref() === k) return;
+            pushMPut(rec => { if (k === "a") delete rec.vo; else rec.vo = 1; return rec; })
+                .then(() => { renderPushSettings(); setSavedMsg("保存しました ✓"); })
+                .catch(err => { console.warn(err); setSavedMsg("保存できませんでした: " + ((err && err.message) || err), true); });
+        }
+        function myVideoBlock() {
+            const v = myVideoPref();
+            return `<div class="ntf-row col" style="margin-top:14px"><div class="ntf-sub" style="margin:0 0 6px">動画の更新</div><div class="ntf-chips">${[["a", "受け取る"], ["n", "受け取らない"]].map(([k, l]) => `<button type="button" class="ntf-chip${v === k ? " on" : ""}" onclick="setMyVideoPref('${k}')">${l}</button>`).join("")}</div>
+                <div class="ntf-sub" style="margin:0">${v === "a" ? "動画のリンクが登録されたときに届きます。" : "動画の更新のお知らせは届きません。"}</div></div>`;
+        }
         function myVolBlock() {
             if (myRosterId() == null) return `<div class="ntf-sub">名簿とひもづいていないので届きません。</div>`;
             const v = myVolPref();
             const note = v === "a" ? "○なら日時・場所、△・？なら回答のお願い。" : v === "u" ? "自分が△・？のときだけ届きます。" : "バレーのお知らせは届きません。";
             return `<div class="ntf-row col"><div class="ntf-chips">${PUSH_VP_OPTS.map(([k, l]) => `<button type="button" class="ntf-chip${v === k ? " on" : ""}" onclick="setMyVolPref('${k}')">${l}</button>`).join("")}</div>
-                <div class="ntf-sub" style="margin:0">${note}</div></div>`;
+                <div class="ntf-sub" style="margin:0">${note}</div></div>${myVideoBlock()}`;
         }
         function setMyVolPref(k) {
             if (!["a", "u", "n"].includes(k) || myVolPref() === k) return;
@@ -18440,7 +18454,7 @@ const namesBtn = isAdmin() && dates.length > 0
         // ------- アプリの版 -------
         // 保存のしかたを変えた版を出したら数字を上げる。共有データに書かれた版より古いアプリは保存しない(古い内容で上書きしない)
         const APP_VERSION = 5;
-        var APP_BUILD_ID = 202612072135;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
+        var APP_BUILD_ID = 202612072310;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
         function buildLabel(b) { const t = String(b); return t.slice(4, 6) + "/" + t.slice(6, 8) + " " + t.slice(8, 10) + ":" + t.slice(10, 12); }
         var APP_BUILD = buildLabel(APP_BUILD_ID);   // 画面の版(分析ページの一番下に出す。どの版が動いているかの確認用)
         try { const sb = document.getElementById("setBuild"); if (sb) sb.textContent = APP_BUILD; } catch (e) { /* ignore */ }
