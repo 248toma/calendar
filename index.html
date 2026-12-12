@@ -18001,6 +18001,7 @@ const namesBtn = isAdmin() && dates.length > 0
                 if (fp && fp === localStorage.getItem(APPLIED_FP_KEY)) { firestoreBase = firestorePendingValues; firestorePendingValues = null; if (protoUpdPending) { protoUpdPending = false; try { renderProto(); } catch (e) { /* ignore */ } } return; }
             } catch (e) { /* ignore */ }
             protoUpdPending = true;   // 年の横の赤い点(タップで反映)
+            try { hidePtrSpin(); } catch (e) { /* ignore */ }   // 反映できずに赤い点にしたときは、更新中のグルグルを消す
             try { updDiffNote(firestorePendingValues); } catch (e) { /* ignore */ }
             try { if (!quiet && protoAwayNow()) protoUpdToast(); } catch (e) { /* ignore */ }   // カレンダー以外の画面のときだけ、上に小さく知らせる
             try { renderProto(); } catch (e) { /* ignore */ }
@@ -18082,6 +18083,7 @@ const namesBtn = isAdmin() && dates.length > 0
             if (!el) return;
             el.style.transition = "transform .15s, opacity .15s"; el.style.transform = "translateY(14px)"; el.style.opacity = "1"; el.classList.add("spin");
             updBusyShow();
+            clearTimeout(window.ptrFailT); window.ptrFailT = setTimeout(hidePtrSpin, 12000);   // 読み直しにならなかったとき(保存できない・編集中など)に、グルグルが出たままにならないように
         }
         // 更新中の知らせ: 上に「最新にしています」+ 画面全体を薄く覆って、終わるまで押せないようにする
         function updBusyShow() {
@@ -18096,7 +18098,7 @@ const namesBtn = isAdmin() && dates.length > 0
         function hidePtrSpin() {
             const el = document.getElementById("ptr");
             updBusyHide();
-            if (!el || !el.classList.contains("spin")) return;
+            if (!el) return;
             el.style.transition = "transform .25s, opacity .25s"; el.style.opacity = "0"; el.style.transform = "translateY(-48px)";
             setTimeout(() => el.classList.remove("spin"), 260);
         }
@@ -18522,7 +18524,7 @@ const namesBtn = isAdmin() && dates.length > 0
         // ------- アプリの版 -------
         // 保存のしかたを変えた版を出したら数字を上げる。共有データに書かれた版より古いアプリは保存しない(古い内容で上書きしない)
         const APP_VERSION = 5;
-        var APP_BUILD_ID = 202612121315;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
+        var APP_BUILD_ID = 202612122350;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
         function buildLabel(b) { const t = String(b); return t.slice(4, 6) + "/" + t.slice(6, 8) + " " + t.slice(8, 10) + ":" + t.slice(10, 12); }
         var APP_BUILD = buildLabel(APP_BUILD_ID);   // 画面の版(分析ページの一番下に出す。どの版が動いているかの確認用)
         try { const sb = document.getElementById("setBuild"); if (sb) sb.textContent = APP_BUILD; } catch (e) { /* ignore */ }
@@ -18783,7 +18785,7 @@ const namesBtn = isAdmin() && dates.length > 0
                 if (!document.body.classList.contains("proto-on")) return;
                 const shown = id => { const el = document.getElementById(id); return !!el && (el.classList.contains("open") || el.classList.contains("show") || (el.style.display && el.style.display !== "none")); };
                 const busy = ["rotOv", "fxOv", "pairOv"].some(shown);
-                const now = ["settingsPanel", "surveyOv", "protoSv", "bulkAddOv", "protoCal", "protoBell", "protoVbAdd", "savingOv", "kirokuOv"].some(shown) || document.body.classList.contains("proto-panel") || document.body.classList.contains("nv-full");
+                const now = ["settingsPanel", "surveyOv", "protoSv", "bulkAddOv", "protoCal", "protoBell", "protoVbAdd", "savingOv", "kirokuOv"].some(shown) || document.body.classList.contains("proto-panel") || (document.body.classList.contains("nv-full") && !isFold());
                 if (now) { protoBackWasAway = true; return; }   // まだ別の画面
                 if (!protoBackWasAway) return;   // 別の画面から戻ったときだけ
                 protoBackWasAway = false;
