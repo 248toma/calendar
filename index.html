@@ -2492,6 +2492,21 @@ padding: calc(env(safe-area-inset-top, 0px) + 12px) 14px calc(env(safe-area-inse
 body.proto-on #protoUI { display: block; position: fixed; inset: 0; z-index: 40; overflow: hidden; }
 body.proto-on.nv-full #protoUI, body.proto-on.plan-editing #protoUI,
 body.proto-on.proto-panel #protoUI { display: none; }
+/* ===== 二つ折り(開いた状態)用: 左=元のカレンダー、右=それ以外の全ての画面 ===== */
+#foldEmpty { display: none; }
+body.fold-on.proto-on { margin-left: 50% !important; }
+body.fold-on.proto-on #protoUI { display: block !important; right: 50%; width: 50%; }
+body.fold-on #protoBell.open, body.fold-on #protoCal.open, body.fold-on #protoVbAdd.open, body.fold-on #protoSv.open,
+body.fold-on #settingsPanel.open, body.fold-on #surveyOv, body.fold-on #bulkAddOv, body.fold-on #savingOv, body.fold-on #kirokuOv,
+body.fold-on #rotOv, body.fold-on #fxOv, body.fold-on #addChooser { left: 50% !important; right: 0 !important; width: auto !important; inset-inline-start: 50%; }
+body.fold-on #nvBack > button.today-btn:first-child { display: none !important; }
+body.fold-on.proto-on:not(.nv-full):not(.plan-editing) #calCard, body.fold-on.proto-on:not(.nv-full):not(.plan-editing) #daySheet { display: none !important; }
+body.fold-on.proto-on:not(.nv-full):not(.plan-editing) #foldEmpty { display: flex; position: fixed; top: 0; bottom: 0; left: 50%; right: 0; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--ink-2, #667); font-size: 14px; font-weight: 600; }
+body.fold-on.proto-on.plan-editing:not(.nv-full) #calCard { display: none !important; }
+body.fold-on.proto-on.plan-editing:not(.nv-full) #daySheet { height: auto !important; flex: 1 1 auto !important; min-height: 0; margin-top: 0; }
+body.fold-on.proto-on.plan-editing:not(.nv-full) #sheetGrip { display: none; }
+#foldEmpty button { border: none; border-radius: 14px; padding: 10px 18px; font: inherit; background: var(--bg); color: var(--ink, #223); box-shadow: var(--raise-sm); }
+
 /* 上の板の光(左上の白いぼかし)が画面の上端で切れて、ステータスバーとの境に線が見えるのをなくす: 上端だけ背景色へなだらかに戻す */
 @media (orientation: portrait) { body.proto-on #protoUI::before { content: ""; position: absolute; z-index: 4; top: 0; left: 0; right: 0; height: calc(env(safe-area-inset-top, 0px) + 14px); background: linear-gradient(var(--pr-bg, #e7eaf0), transparent); pointer-events: none; } }
 @keyframes prSlideL { from { transform: translateX(34%); opacity: 0; } 35% { opacity: 1; } to { transform: none; opacity: 1; } }
@@ -5173,6 +5188,8 @@ await main();
     <div id="nvDayPanel"></div>
     </div></div>
 
+    <div id="foldEmpty"><span>この日はバレーの予定がありません</span><button type="button" onclick="foldEnsure(true)">直近のバレーを表示</button></div>
+
     <div id="nvBack"><button type="button" class="today-btn" onclick="closeVolleyFull()" aria-label="カレンダーに戻る"><i class="ic ic-cal"></i> Calendar</button><span class="nv-step"><button type="button" class="today-btn" onclick="moveVolleyDate(-1)" aria-label="前のバレー予約日">‹</button><button type="button" class="today-btn" onclick="moveVolleyDate(1)" aria-label="次のバレー予約日">›</button></span></div>
 
     <div id="eventContent">
@@ -7169,6 +7186,27 @@ await main();
 
         // ------- 予約日の一覧(カレンダーと同じ日付枠で、対象の日だけ表示) -------
         // ------- カレンダー(タイムツリー風: 月カレンダー + 選んだ日の予定を下に一覧) -------
+        // ------- 二つ折り(開いた状態): 画面が広いときだけ左右2分割にする -------
+        function isFold() { return document.body.classList.contains("fold-on"); }
+        function foldNearestKey() {   // 直近のバレー: 今日以降でいちばん近い回。なければいちばん新しい過去の回
+            const ks = Object.keys(events).filter(k => events[k]).sort(), t = formatDateKey(new Date());
+            return ks.find(k => k >= t) || ks[ks.length - 1] || null;
+        }
+        function foldEnsure(force) {
+            if (!isFold()) return;
+            let k = selectedDate;
+            if (force || !events[k]) k = foldNearestKey();
+            if (!k) { renderNvPanel(); return; }
+            if (k !== selectedDate) selectDate(k);
+            volleyFull = true; switchView(volInitialView(selectedDate)); renderOtherPlanBox(); renderNvPanel(); window.scrollTo(0, 0);
+        }
+        (function () {
+            const mq = window.matchMedia("(min-width: 600px) and (min-height: 480px)");
+            const ap = () => { const was = isFold(); document.body.classList.toggle("fold-on", mq.matches); if (mq.matches && !was) foldEnsure(); if (!mq.matches && was) { try { volleyFull = false; renderNvPanel(); } catch (e) {} } };
+            const go = () => { try { ap(); } catch (e) {} };
+            if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(go, 0)); else setTimeout(go, 0);
+            (mq.addEventListener ? mq.addEventListener("change", go) : mq.addListener(go));
+        })();
         var volleyFull = false;   // true: バレーのタスク画面を全体に表示(カレンダーは隠す)
         function openVolleyFull() { volleyFull = true; if (events[selectedDate]) switchView(volInitialView(selectedDate)); renderOtherPlanBox(); window.scrollTo(0, 0); applyPendingOnScreenChange(); }
         // 管理者がバレーありにした直後の日。予約・メンバー・精算・動画に何も触らずカレンダーへ戻ったら、バレーなしに戻す
@@ -7183,7 +7221,7 @@ await main();
             saveData();
             return true;
         }
-        function closeVolleyFull() { dropUnchangedVolleyDraft(); volleyFull = false; if (events[selectedDate] && typeof protoHdrSess === "object") protoHdrSess[sessDay(selectedDate)] = selectedDate; selectedDate = sessDay(selectedDate); document.body.classList.remove("nv-full"); if (calListMode) calListNeedScroll = true; renderCalendar(); renderOtherPlanBox(); window.scrollTo(0, 0); }
+        function closeVolleyFull() { if (isFold()) return; dropUnchangedVolleyDraft(); volleyFull = false; if (events[selectedDate] && typeof protoHdrSess === "object") protoHdrSess[sessDay(selectedDate)] = selectedDate; selectedDate = sessDay(selectedDate); document.body.classList.remove("nv-full"); if (calListMode) calListNeedScroll = true; renderCalendar(); renderOtherPlanBox(); window.scrollTo(0, 0); }
         // タスク画面のまま、前/次のバレー予約日へ移る
         function moveVolleyDate(dir) {
             const keys = reserveListKeys();
@@ -9207,7 +9245,8 @@ await main();
             const el = document.getElementById("nvDayPanel");
             if (!el) return;
             if (volleyFull && !events[selectedDate]) volleyFull = false;   // バレーが無くなった日は全体表示を解除
-            document.body.classList.toggle("nv-full", volleyFull);
+            if (isFold() && !volleyFull && events[selectedDate] && !planPanelIsOpen()) { volleyFull = true; try { switchView(volInitialView(selectedDate)); } catch (e) {} }   // 二つ折り: バレーの日を選んだら右に出す
+            document.body.classList.toggle("nv-full", volleyFull && !(isFold() && planPanelIsOpen()));
             document.body.classList.toggle("vb-tent-on", !!events[selectedDate] && isTent(selectedDate));
             if (isTent(selectedDate) && ["member", "teams", "settle"].includes(currentView)) switchView("reserve");
             placeDayToggles();
@@ -18478,7 +18517,7 @@ const namesBtn = isAdmin() && dates.length > 0
         // ------- アプリの版 -------
         // 保存のしかたを変えた版を出したら数字を上げる。共有データに書かれた版より古いアプリは保存しない(古い内容で上書きしない)
         const APP_VERSION = 5;
-        var APP_BUILD_ID = 202612081100;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
+        var APP_BUILD_ID = 202612121240;   // 版の番号(年月日時分)。版を出すたびに更新するのはこの数字だけ。画面の表示(APP_BUILD)はここから作る
         function buildLabel(b) { const t = String(b); return t.slice(4, 6) + "/" + t.slice(6, 8) + " " + t.slice(8, 10) + ":" + t.slice(10, 12); }
         var APP_BUILD = buildLabel(APP_BUILD_ID);   // 画面の版(分析ページの一番下に出す。どの版が動いているかの確認用)
         try { const sb = document.getElementById("setBuild"); if (sb) sb.textContent = APP_BUILD; } catch (e) { /* ignore */ }
@@ -23654,7 +23693,7 @@ const namesBtn = isAdmin() && dates.length > 0
                 { k: "cal", open: () => cls("protoCal", "open"), back: () => protoCloseCal(), els: self("protoCal") },
                 { k: "bell", open: () => cls("protoBell", "open"), back: () => bellClose(), els: self("protoBell") },
                 // バレーの画面・(前のUIの)予定の入力
-                { k: "volley", open: () => document.body.classList.contains("nv-full"), back: () => closeVolleyFull(), els: flow },
+                { k: "volley", open: () => !isFold() && document.body.classList.contains("nv-full"), back: () => closeVolleyFull(), els: flow },
                 { k: "planEdit", open: () => document.body.classList.contains("plan-editing"), back: () => closePlanPanel(), els: flow }
             ];
         })();
